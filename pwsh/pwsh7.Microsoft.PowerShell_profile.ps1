@@ -15,71 +15,31 @@ if (Get-Command zoxide -ErrorAction SilentlyContinue) {
 
 
 # -----------------------------
-# Atuin - better shell history
-# Ctrl+R = Atuin history search
-# -----------------------------
-if (Get-Command atuin -ErrorAction SilentlyContinue) {
-    atuin init powershell | Out-String | Invoke-Expression
-}
-
-
-# -----------------------------
 # PSReadLine - history + type-ahead suggestions
-# Requires newer PSReadLine / PowerShell 7+
+# Initialize before Atuin. PSReadLine must not be touched after Atuin.
 # -----------------------------
-Import-Module PSReadLine -ErrorAction SilentlyContinue
+$loadedPsrl = Get-Module PSReadLine
 
-$psrlOptions = Get-Command Set-PSReadLineOption -ErrorAction SilentlyContinue
-$psrlKeys = Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue
-
-if ($psrlOptions) {
-    $optionParams = $psrlOptions.Parameters.Keys
-
-    if ($optionParams -contains "PredictionSource") {
-        try {
-            Set-PSReadLineOption -PredictionSource HistoryAndPlugin
-        } catch {
-            Set-PSReadLineOption -PredictionSource History
-        }
-    }
-
-    if ($optionParams -contains "PredictionViewStyle") {
-        Set-PSReadLineOption -PredictionViewStyle ListView
-    }
-
-    if ($optionParams -contains "HistorySaveStyle") {
-        Set-PSReadLineOption -HistorySaveStyle SaveIncrementally
-    }
-
-    if ($optionParams -contains "HistorySearchCursorMovesToEnd") {
-        Set-PSReadLineOption -HistorySearchCursorMovesToEnd
-    }
+if ($loadedPsrl -and $loadedPsrl.Version -lt [version]'2.2.0') {
+    Remove-Module PSReadLine -Force
 }
 
-if ($psrlKeys) {
-    # Smart history search:
-    # - Press UpArrow with an empty line to go through recent commands.
-    # - Type part of a command, then press UpArrow to search matching history.
-    Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward
-    Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward
+Import-Module PSReadLine -MinimumVersion 2.2.0 -ErrorAction Stop
 
-    # Ctrl+Up / Ctrl+Down can still move through raw history normally
-    Set-PSReadLineKeyHandler -Key Ctrl+UpArrow -Function PreviousHistory
-    Set-PSReadLineKeyHandler -Key Ctrl+DownArrow -Function NextHistory
+Set-PSReadLineOption -HistorySaveStyle SaveIncrementally
+Set-PSReadLineOption -MaximumHistoryCount 50000
 
-    # Normal arrow behavior
-    Set-PSReadLineKeyHandler -Key LeftArrow -Function BackwardChar
-    Set-PSReadLineKeyHandler -Key RightArrow -Function ForwardChar
-
-    # Accept suggestions with Ctrl+Right instead of stealing normal RightArrow
+if (-not [Console]::IsOutputRedirected) {
     try {
-        Set-PSReadLineKeyHandler -Key Ctrl+RightArrow -Function AcceptSuggestion
+        Set-PSReadLineOption -PredictionSource History -ErrorAction Stop
+        Set-PSReadLineOption -PredictionViewStyle ListView -ErrorAction Stop
+        Set-PSReadLineKeyHandler -Key RightArrow -Function AcceptSuggestion
     } catch {
-        # Older PSReadLine versions may not support AcceptSuggestion
+        Write-Verbose "PSReadLine predictions are unavailable."
     }
-
-    Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
 }
+
+Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
 
 
 # -----------------------------
@@ -860,5 +820,21 @@ function deepseek {
     }
     finally {
         Pop-Location
+    }
+}
+
+
+# -----------------------------
+# Atuin - better shell history (final init step)
+# Nothing may touch PSReadLine after this point; Atuin installs the
+# UpArrow and Ctrl+R bindings itself.
+# -----------------------------
+if ($Host.Name -eq "ConsoleHost" -and -not [Console]::IsOutputRedirected) {
+    if (Get-Command atuin -ErrorAction SilentlyContinue) {
+        try {
+            atuin init powershell | Out-String | Invoke-Expression
+        } catch {
+            Write-Warning "Atuin initialization failed: $_"
+        }
     }
 }

@@ -221,6 +221,140 @@ function Copy-ConfigFile {
     return 'installed'
 }
 
+function Install-AtuinConfig {
+    <# Installs atuin\config.toml without clobbering user state: the repo
+       template is the base, the user's existing active settings override it
+       key by key (auto_sync, sync_address, data_dir, search preferences),
+       and the obsolete [sync].records the old template shipped is pruned
+       along with any [sync] section left empty by that removal. The user's
+       settings live elsewhere as far as databases go: atuin's session and
+       history files are never touched here. Idempotent: once merged, a
+       re-run returns 'identical'. #>
+    param(
+        [Parameter(Mandatory)][string]$Src,
+        [Parameter(Mandatory)][string]$Dst
+    )
+
+    $srcDir = Split-Path $Dst -Parent
+    if (-not (Test-Path $srcDir)) {
+        New-Item -ItemType Directory -Path $srcDir -Force | Out-Null
+    }
+
+    if (-not (Test-Path $Dst)) {
+        Copy-Item $Src $Dst -Force
+        return 'installed'
+    }
+
+    $srcLines = Get-Content -LiteralPath $Src
+    $dstLines = Get-Content -LiteralPath $Dst
+
+    # User's active settings, grouped by TOML section ('' = document root).
+    $userSections = [ordered]@{}
+    $userSections[''] = [ordered]@{}
+    $section = ''
+    foreach ($line in $dstLines) {
+        if ($line -match '^\s*\[([A-Za-z0-9_.-]+)\]\s*$') {
+            $section = $Matches[1]
+            if (-not $userSections.Contains($section)) { $userSections[$section] = [ordered]@{} }
+            continue
+        }
+        if ($line -match '^\s*([A-Za-z0-9_-]+)\s*=') {
+            if (-not $userSections[$section].Contains($Matches[1])) {
+                $userSections[$section][$Matches[1]] = $line
+            }
+        }
+    }
+
+    # Flat lookup: a user key overrides the template's value/comment for that
+    # key wherever the template would otherwise emit it (the template ships
+    # commented defaults like # ignored_commands = [...]).
+    $userByKey = [ordered]@{}
+    foreach ($entry in $userSections.GetEnumerator()) {
+        $sec = [string]$entry.Name
+        foreach ($key in $entry.Value.Keys) {
+            $userByKey["$sec|$key"] = $entry.Value[$key]
+        }
+    }
+
+    $merged = [System.Collections.Generic.List[string]]::new()
+    $section = ''
+    $firstSectionIndex = -1
+    foreach ($line in $srcLines) {
+        if ($line -match '^\s*\[([A-Za-z0-9_.-]+)\]\s*$') {
+            $section = $Matches[1]
+            if ($firstSectionIndex -lt 0) { $firstSectionIndex = $merged.Count }
+            $merged.Add($line)
+            continue
+        }
+        if ($line -match '^\s*#?\s*([A-Za-z0-9_-]+)\s*=') {
+            $key = $Matches[1]
+            $lookup = "$section|$key"
+            if ($userByKey.Contains($lookup)) {
+                $merged.Add($userByKey[$lookup])  # user's live value wins
+                continue
+            }
+        }
+        $merged.Add($line)
+    }
+
+    # Root-level user settings that have no template counterpart at all
+    # (not even a commented default) go before the first section header.
+    # Keys already substituted by the override pass above are skipped.
+    $insertAt = $firstSectionIndex
+    foreach ($entry in $userSections.GetEnumerator()) {
+        if ([string]$entry.Name -ne '') { continue }
+        foreach ($key in $entry.Value.Keys) {
+            $alreadyMerged = $false
+            foreach ($mLine in $merged) {
+                if ($mLine -match ('^\s*' + [regex]::Escape($key) + '\s*=')) { $alreadyMerged = $true; break }
+            }
+            if (-not $alreadyMerged) {
+                $line = $entry.Value[$key]
+                if ($line -is [string]) {
+                    if ($insertAt -lt 0) { $merged.Add($line) } else { $merged.Insert($insertAt, $line); $insertAt++ }
+                }
+            }
+        }
+    }
+
+    # Whole user sections the template lacks (e.g. a custom [theme]) are
+    # appended; the obsolete [sync] section survives only for sync_address.
+    foreach ($entry in $userSections.GetEnumerator()) {
+        $userSection = [string]$entry.Name
+        $keys = $entry.Value
+        if ($userSection -eq '') { continue }
+        if ($userSection -eq 'sync') {
+            if (-not $keys.Contains('sync_address')) { continue }
+            $merged.Add('[sync]')
+            $merged.Add($keys['sync_address'])
+            continue
+        }
+        $inTemplate = $false
+        foreach ($mLine in $merged) {
+            if ($mLine -match ('^\s*\[' + [regex]::Escape($userSection) + '\]\s*$')) {
+                $inTemplate = $true
+                break
+            }
+        }
+        if ($inTemplate) { continue }
+        $merged.Add("[$userSection]")
+        foreach ($key in $keys.Keys) {
+            if ($keys[$key] -is [string]) { $merged.Add($keys[$key]) }
+        }
+    }
+
+    $mergedText = ($merged -join [Environment]::NewLine)
+    $dstText = ($dstLines -join [Environment]::NewLine)
+    if ($mergedText -eq $dstText) {
+        return 'identical'
+    }
+
+    $bak = "$Dst.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+    Copy-Item -LiteralPath $Dst -Destination $bak -Force
+    Set-Content -LiteralPath $Dst -Value $mergedText -Encoding UTF8NoBOM
+    return 'replaced'
+}
+
 function Install-GitConfigWithIdentity {
     <# Installs git\gitconfig without destroying a [user] identity the
        machine already has: when the current .gitconfig carries user.* keys
@@ -494,7 +628,7 @@ foreach ($t in $allHostsProfiles) {
 Write-Step 'Installing atuin config'
 
 $atuinDst = Join-Path $HOME '.config\atuin\config.toml'
-$state = Copy-ConfigFile -Src (Join-Path $Root 'atuin\config.toml') -Dst $atuinDst
+$state = Install-AtuinConfig -Src (Join-Path $Root 'atuin\config.toml') -Dst $atuinDst
 Write-Host "    atuin config: $state -> $atuinDst"
 
 # ---------------------------------------------------------------------------

@@ -40,11 +40,6 @@ Set-PSReadLineOption -EditMode Windows -ErrorAction SilentlyContinue
 Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete -ErrorAction SilentlyContinue
 Set-PSReadLineKeyHandler -Key Ctrl+d -Function DeleteCharOrExit -ErrorAction SilentlyContinue
 
-# Ctrl+R = Atuin history search
-if (Get-Command atuin -ErrorAction SilentlyContinue) {
-    atuin init powershell | Out-String | Invoke-Expression
-}
-
 # zoxide smart cd
 if (Get-Command zoxide -ErrorAction SilentlyContinue) {
     zoxide init powershell | Out-String | Invoke-Expression
@@ -223,4 +218,20 @@ function global:ll {
 
 function global:lla {
     eza --long --all --icons=auto --group-directories-first --no-quotes @args
+}
+
+
+# -----------------------------
+# Atuin - better shell history (final init step)
+# Nothing may touch PSReadLine after this point; Atuin installs the
+# UpArrow and Ctrl+R bindings itself.
+# -----------------------------
+if ($Host.Name -eq "ConsoleHost" -and -not [Console]::IsOutputRedirected) {
+    if (Get-Command atuin -ErrorAction SilentlyContinue) {
+        try {
+            atuin init powershell | Out-String | Invoke-Expression
+        } catch {
+            Write-Warning "Atuin initialization failed: $_"
+        }
+    }
 }

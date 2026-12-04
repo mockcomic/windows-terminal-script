@@ -19,47 +19,31 @@ if (Get-Command zoxide -ErrorAction SilentlyContinue) {
 
 # -----------------------------
 # PSReadLine - type-ahead suggestions
-# Load before Atuin. Atuin only sees a module that is already imported,
-# and these prediction options need PSReadLine 2.2 or newer.
+# Initialize before Atuin. PSReadLine must not be touched after Atuin.
 # Windows PowerShell 5.1 ships 2.0.0; 2.3.6 is installed for the user.
 # -----------------------------
 $loadedPsrl = Get-Module PSReadLine
+
 if ($loadedPsrl -and $loadedPsrl.Version -lt [version]'2.2.0') {
     Remove-Module PSReadLine -Force
 }
-Import-Module PSReadLine -MinimumVersion 2.2.0
 
-# -----------------------------
-# Atuin - better shell history
-# Ctrl+R = Atuin history search
-# -----------------------------
-if (Get-Command atuin -ErrorAction SilentlyContinue) {
-    atuin init powershell | Out-String | Invoke-Expression
-}
+Import-Module PSReadLine -MinimumVersion 2.2.0 -ErrorAction Stop
 
-# Predictions need a real console. Skip them when output is redirected,
-# such as powershell -File from a non-interactive host.
+Set-PSReadLineOption -HistorySaveStyle SaveIncrementally
+Set-PSReadLineOption -MaximumHistoryCount 50000
+
 if (-not [Console]::IsOutputRedirected) {
     try {
-        # 5.1 ships PSReadLine 2.0.0; predictions need 2.2+. Reload the
-        # newer user-installed module if the shell preloaded an old one.
-        $loadedPsrl = Get-Module PSReadLine
-        if ($loadedPsrl -and $loadedPsrl.Version -lt [version]'2.2.0') {
-            Remove-Module PSReadLine -Force
-        }
-        Import-Module PSReadLine -MinimumVersion 2.2.0 -ErrorAction Stop
         Set-PSReadLineOption -PredictionSource History -ErrorAction Stop
         Set-PSReadLineOption -PredictionViewStyle ListView -ErrorAction Stop
         Set-PSReadLineKeyHandler -Key RightArrow -Function AcceptSuggestion
     } catch {
-        Write-Verbose "PSReadLine predictions are unavailable in this console."
+        Write-Verbose "PSReadLine predictions are unavailable."
     }
 }
 
-# Better tab completion menu
-if (Get-Command Set-PSReadLineKeyHandler -ErrorAction SilentlyContinue) {
-    Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
-}
+Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete
 
 
 # -----------------------------
@@ -198,4 +182,19 @@ function emptytrash {
 # -----------------------------
 if ($Host.Name -eq "ConsoleHost" -and -not [Console]::IsOutputRedirected) {
     ff
+}
+
+# -----------------------------
+# Atuin - better shell history (final init step)
+# Nothing may touch PSReadLine after this point; Atuin installs the
+# UpArrow and Ctrl+R bindings itself.
+# -----------------------------
+if ($Host.Name -eq "ConsoleHost" -and -not [Console]::IsOutputRedirected) {
+    if (Get-Command atuin -ErrorAction SilentlyContinue) {
+        try {
+            atuin init powershell | Out-String | Invoke-Expression
+        } catch {
+            Write-Warning "Atuin initialization failed: $_"
+        }
+    }
 }
