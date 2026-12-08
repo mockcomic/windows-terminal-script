@@ -351,7 +351,13 @@ function Install-AtuinConfig {
 
     $bak = "$Dst.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
     Copy-Item -LiteralPath $Dst -Destination $bak -Force
-    Set-Content -LiteralPath $Dst -Value $mergedText -Encoding UTF8NoBOM
+    if ($PSVersionTable.PSVersion.Major -ge 6) {
+        Set-Content -LiteralPath $Dst -Value $mergedText -Encoding UTF8NoBOM
+    } else {
+        # Windows PowerShell 5.1 has no UTF8NoBOM encoding name; write UTF-8
+        # without BOM through .NET so atuin's TOML parser never sees a BOM.
+        [System.IO.File]::WriteAllText($Dst, $mergedText + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
+    }
     return 'replaced'
 }
 
