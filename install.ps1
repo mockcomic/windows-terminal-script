@@ -71,6 +71,54 @@ function Write-Step([string]$Message) {
     Write-Host "==> $Message" -ForegroundColor Cyan
 }
 
+function Write-ScopeSummary {
+    <# Prints what the backup covers and what it deliberately leaves to the
+       user, mirroring the README's "What the setup is", "Manual steps
+       afterwards", "Optional: AutoHotkey hotkeys" and "Not restored
+       automatically (by design)" sections. Package IDs and the font count
+       are read live from the repo so this block never goes stale. #>
+
+    Write-Host ''
+    Write-Host '==> What this backup covers:' -ForegroundColor Green
+
+    $pkgListPath = Join-Path $Root 'winget\terminal-packages.txt'
+    $packages = @()
+    if (Test-Path -LiteralPath $pkgListPath) {
+        $packages = @(Get-Content -LiteralPath $pkgListPath | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() })
+    }
+    if ($packages.Count -gt 0) {
+        Write-Host "    1. winget packages ($($packages.Count)): $($packages -join ', ')"
+    } else {
+        Write-Host '    1. winget packages: (winget\terminal-packages.txt not found - see the packages step below)'
+    }
+
+    $fontCount = 0
+    $fontSrcDir = Join-Path $Root 'fonts'
+    if (Test-Path -LiteralPath $fontSrcDir) {
+        $fontCount = @(Get-ChildItem -LiteralPath $fontSrcDir -Filter '*.ttf' -File).Count
+    }
+    Write-Host "    2. Meslo LG Nerd Fonts: $fontCount faces, per-user (no admin needed)"
+
+    Write-Host '    3. PowerShell profiles (pwsh 7 + Windows PowerShell 5.1): gruvbox Oh My Posh prompt, fastfetch'
+    Write-Host '       banner, atuin/zoxide/fzf init, eza/bat/ripgrep aliases, PSReadLine history UI'
+    Write-Host '    4. atuin config.toml: merged with your live settings (your keys win; obsolete [sync].records pruned)'
+    Write-Host '    5. .gitconfig: delta side-by-side pager, LFS filter, zdiff3 merges; an existing [user] identity is preserved'
+    Write-Host '    6. Windows Terminal settings.dat (registry-hive mode): applied once WT has been launched at least once'
+
+    Write-Host ''
+    Write-Host '==> What this backup does NOT cover (manual steps or by design):' -ForegroundColor Yellow
+    Write-Host '    - Git identity: the backup intentionally carries none. If this machine has none, set it once'
+    Write-Host '      (git config --global user.name / user.email); re-runs merge and preserve it.'
+    Write-Host '    - WT default profile + font face: Settings -> Startup -> pick "PowerShell" (pwsh); set the font'
+    Write-Host '      face to "MesloLGS Nerd Font Mono" if icons look broken.'
+    Write-Host '    - Atuin history contents: not backed up - sign in / "atuin account import", or accept a fresh history.'
+    Write-Host '    - Non-terminal apps: only the curated package list installs; the ~100-app full winget export is'
+    Write-Host '      reference-only (winget\full-machine-export.json -> "winget import -i ...").'
+    Write-Host '    - Dev-tool PATH entries unrelated to the terminal (pnpm, Python, CUDA, ...) - untouched.'
+    Write-Host '    - AutoHotkey hotkeys: omarchy-windows-hotkeys.ahk is bundled but NOT installed (needs AutoHotkey v2'
+    Write-Host '      + a Startup folder entry; overlaps Super-key bindings with tiling window managers).'
+}
+
 # ---------------------------------------------------------------------------
 # Snapshot library: every target this script touches, by short name
 # ---------------------------------------------------------------------------
@@ -427,6 +475,7 @@ function Get-FontDisplayName([string]$Path) {
 Write-Host 'Windows Terminal setup installer' -ForegroundColor Green
 Write-Host "Backup source: $Root"
 Write-Host "Backup library: $BackupRoot"
+Write-Host "Engine: running on PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition)) - Windows PowerShell 5.1 and PowerShell 7 are both supported"
 
 $actions = @('install')
 if (-not $Install -and -not $Backup -and -not $Restore) {
@@ -468,6 +517,8 @@ if ($action -eq 'restore') {
 }
 
 # ------------------------------- install ----------------------------------
+Write-ScopeSummary
+
 if (-not $SkipBackup) {
     Write-Step 'Saving a backup of the current configs before installing'
     $dir = Backup-CurrentConfigs

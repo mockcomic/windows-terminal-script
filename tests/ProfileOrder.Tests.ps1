@@ -135,6 +135,23 @@ $state = Install-AtuinConfig -Src $src -Dst $dst2
 $pruned = ($state -eq 'replaced') -and -not ((Get-Content -Raw $dst2) -match '\[sync\]')
 Check 'empty sync-only config pruned clean' $pruned "got $state"
 
+Write-Host '== scope summary =='
+$hasScopeFn = $scriptText.IndexOf('function Write-ScopeSummary {') -ge 0
+Check 'install.ps1 defines Write-ScopeSummary' $hasScopeFn
+Check 'Write-ScopeSummary called from the install path' ($scriptText -match '(?m)^Write-ScopeSummary')
+Check 'NOT-covered copy names the AHK hotkey file' ($scriptText -match 'omarchy-windows-hotkeys\.ahk')
+Check 'NOT-covered copy points at the full winget export' ($scriptText -match 'full-machine-export\.json')
+Check 'NOT-covered copy covers default profile, git identity, atuin history' (($scriptText -match 'default profile') -and ($scriptText -match 'user\.name') -and ($scriptText -match 'history contents'))
+
+$scopeStart = $scriptText.IndexOf('function Write-ScopeSummary {')
+$scopeEnd = $scriptText.IndexOf('function Get-SnapshotTargets {')
+Invoke-Expression $scriptText.Substring($scopeStart, $scopeEnd - $scopeStart)
+$rendered = Write-ScopeSummary 6>&1 | Out-String
+Check 'scope summary renders the covers block' ($rendered -match 'What this backup covers')
+Check 'scope summary renders the NOT-covered block' ($rendered -match 'does NOT cover')
+Check 'scope summary lists live package IDs' ($rendered -match '\(\d+\): Microsoft\.WindowsTerminal')
+Check 'scope summary lists the live font count' ($rendered -match '\d+ faces, per-user')
+
 Write-Host ''
 if ($failures.Count -eq 0) {
     Write-Host "ALL $script:passes CHECKS PASSED" -ForegroundColor Green
